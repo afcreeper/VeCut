@@ -102,5 +102,5 @@ The first web release includes:
 
 **Web version limitations:** this is an initial browser editor, not yet feature-parity with the Qt application. Media files are not embedded in project files; re-import the original media after opening a project. Browser export/rendering, multi-clip synchronized playback, transitions, undo/redo and persistent cloud storage are not implemented yet. Browser media support depends on the user's browser and codecs.
 
-The web app can be hosted as a static site from the `web/` directory, including with GitHub Pages.
+The repository includes a GitHub Actions workflow for deploying `web/` to GitHub Pages. Before the first deployment, open **Settings → Pages** and set the build/deployment source to **GitHub Actions**. Then push a change under `web/` or manually run **Deploy VeCut Web** from the Actions tab. The published URL will be shown in the deployment job once Pages is enabled.
 
