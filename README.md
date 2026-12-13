@@ -87,3 +87,20 @@ Android uses the same C++17/Qt editor as desktop. MediaStore access is implement
 ## Current status
 
 The shared C++17 project model, first engine tests, responsive Qt media-bin/track workspace, and initial native C++ project save/load are in place. The repository's Windows and Android CI workflows target the C++/Qt application; their successful execution and the cross-platform release builds still need to be verified. Do not treat the five platform targets as completed until each has been built, run and tested on its own toolchain.
+
+## Web version
+
+VeCut also includes a standalone browser editor in `web/`. It is built with plain HTML, CSS and JavaScript, so it does not need Qt, a package manager or a build step.
+
+To run it locally, serve the repository's `web/` directory with any static HTTP server (for example, `python -m http.server 8000` from inside that directory), then open `http://localhost:8000`.
+
+The first web release includes:
+- Import local video, audio and image files, with browser-based previews.
+- Video and audio timeline tracks, additional tracks, clip placement and drag-to-reposition.
+- Clip splitting at the playhead, source in/out trimming, clip volume and basic animation settings.
+- Project structure save/load using the `.vecut` JSON format.
+
+**Web version limitations:** this is an initial browser editor, not yet feature-parity with the Qt application. Media files are not embedded in project files; re-import the original media after opening a project. Browser export/rendering, multi-clip synchronized playback, transitions, undo/redo and persistent cloud storage are not implemented yet. Browser media support depends on the user's browser and codecs.
+
+The web app can be hosted as a static site from the `web/` directory, including with GitHub Pages.
+
