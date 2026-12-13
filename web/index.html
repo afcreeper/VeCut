@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111018">
+  <meta name="description" content="VeCut — a browser-based video editor.">
+  <title>VeCut Web</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="VeCut home"><span class="brand-mark">V</span><span>VeCut</span><small>WEB</small></a>
+    <input id="projectName" class="project-name" value="Untitled Project" aria-label="Project name">
+    <div class="top-actions">
+      <button id="newProjectBtn" class="button subtle">New</button>
+      <button id="openProjectBtn" class="button subtle">Open</button>
+      <button id="saveProjectBtn" class="button primary">Save project</button>
+      <input id="projectFileInput" type="file" accept=".vecut,.json,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="media-panel panel">
+      <div class="panel-heading"><div><span class="eyebrow">YOUR FILES</span><h2>Media</h2></div><button id="importBtn" class="icon-button" title="Import media" aria-label="Import media">＋</button></div>
+      <input id="mediaInput" type="file" accept="video/*,audio/*,image/*" multiple hidden>
+      <div id="mediaDrop" class="media-drop"><span class="upload-icon">↑</span><strong>Import media</strong><span>Drop video, audio or images here</span><button id="browseBtn" class="button subtle">Browse files</button></div>
+      <div class="section-label"><span>PROJECT MEDIA</span><span id="mediaCount">0</span></div>
+      <div id="mediaList" class="media-list"><div class="empty-state">Your imported files will appear here.</div></div>
+      <div class="panel-foot">Files stay on your device. VeCut does not upload your media.</div>
+    </aside>
+
+    <section class="editor-area">
+      <section class="preview-panel panel">
+        <div class="panel-heading preview-heading"><div><span class="eyebrow">CANVAS</span><h2>Preview</h2></div><div class="preview-meta" id="previewStatus">Nothing selected</div></div>
+        <div class="preview-stage" id="previewStage">
+          <div class="preview-placeholder"><div class="play-symbol">▶</div><strong>Your edit starts here</strong><span>Import media, then add it to a timeline track.</span></div>
+          <video id="videoPreview" playsinline hidden></video>
+          <audio id="audioPreview" hidden></audio>
+          <img id="imagePreview" alt="Selected image preview" hidden>
+        </div>
+        <div class="transport">
+          <div class="transport-buttons"><button id="toStartBtn" class="transport-btn" title="Go to start">|◀</button><button id="playBtn" class="play-btn" title="Play or pause">▶</button><button id="stopBtn" class="transport-btn" title="Stop">■</button></div>
+          <div class="time-readout"><span id="currentTime">00:00.000</span><span class="time-divider">/</span><span id="totalTime">00:00.000</span></div>
+          <div class="transport-spacer"></div><span class="preview-hint">SPACE to play</span>
+        </div>
+      </section>
+
+      <section class="timeline-panel panel">
+        <div class="panel-heading timeline-heading"><div><span class="eyebrow">ARRANGEMENT</span><h2>Timeline</h2></div><div class="timeline-tools"><button id="addVideoTrackBtn" class="button subtle compact">＋ Video track</button><button id="addAudioTrackBtn" class="button subtle compact">＋ Audio track</button><span class="tool-divider"></span><button id="splitBtn" class="button subtle compact" disabled>Split</button><button id="deleteClipBtn" class="button danger compact" disabled>Remove</button></div></div>
+        <div class="timeline-ruler-wrap"><div class="track-gutter ruler-gutter">TRACKS</div><div id="ruler" class="ruler"><div class="ruler-inner" id="rulerInner"></div></div></div>
+        <div id="timelineScroll" class="timeline-scroll">
+          <div id="timelineContent" class="timeline-content">
+            <div id="trackRows" class="track-rows"></div>
+            <div id="playhead" class="playhead"><span></span></div>
+          </div>
+        </div>
+        <div class="timeline-footer"><span id="timelineDuration">00:00.000</span><span>Drag clips to reposition · Select a clip to edit</span><div class="zoom-controls"><button id="zoomOutBtn" class="zoom-btn" aria-label="Zoom out">−</button><span id="zoomLabel">80 px/s</span><button id="zoomInBtn" class="zoom-btn" aria-label="Zoom in">＋</button></div></div>
+      </section>
+    </section>
+
+    <aside class="inspector-panel panel">
+      <div class="panel-heading"><div><span class="eyebrow">PROPERTIES</span><h2>Inspector</h2></div></div>
+      <div id="inspectorContent" class="inspector-content"><div class="empty-state">Select a clip on the timeline to view its properties.</div></div>
+    </aside>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
