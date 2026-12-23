@@ -47,10 +47,17 @@ jobs:
       - name: Run C++ engine tests
         run: ctest --test-dir build-windows -C Release --output-on-failure
 
+      - name: Package Windows application with Qt runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item build-windows/apps/vecut/Release/VeCut.exe dist-windows/VeCut.exe
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations dist-windows/VeCut.exe
+
       - name: Upload Windows application
         uses: actions/upload-artifact@v7
         with:
           name: vecut-windows-x64
-          path: build-windows/apps/vecut/Release/VeCut.exe
+          path: dist-windows/
           if-no-files-found: error
           retention-days: 14

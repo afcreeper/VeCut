@@ -17,6 +17,8 @@ qt_add_executable(VeCut
     preview_shader_library.h
     gpu_preview_widget.cpp
     gpu_preview_widget.h
+    video_exporter.cpp
+    video_exporter.h
 )
 
 target_link_libraries(VeCut PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::OpenGLWidgets Qt6::Svg vecut_core)

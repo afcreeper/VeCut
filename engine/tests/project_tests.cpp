@@ -217,5 +217,79 @@ int main() {
     invalid_video_clip.source_out_ms = 1000;
     assert(!still_project.add_clip("still-video", invalid_video_clip));
 
+    // Cross-track clip movement, track controls, and snapping
+    assert(still_project.rename_track("still-video", "Main Video"));
+    assert(still_project.tracks().front().name == "Main Video");
+    assert(!still_project.rename_track("still-video", ""));
+    assert(still_project.set_track_visible("still-video", false));
+    assert(still_project.active_visual_clips_at(500).size() == 1); // only overlay-1 is visible
+    assert(still_project.set_track_visible("still-video", true));
+    assert(still_project.active_visual_clips_at(500).size() == 2);
+
+    assert(still_project.move_clip_to_track("still-video", "still-clip", "overlay-1", 1200));
+    assert(still_project.tracks().front().clips.empty());
+    assert(!still_project.move_clip_to_track("overlay-1", "still-clip", "audio-only", 0));
+
+    // Solo / mute audio evaluation
+    MediaAsset audio2 = audio;
+    audio2.id = "audio-2";
+    assert(still_project.add_media(audio2));
+    Track audio_track2;
+    audio_track2.id = "audio-2-track";
+    audio_track2.kind = TrackKind::Audio;
+    assert(still_project.add_track(audio_track2));
+    Clip a1;
+    a1.id = "a1";
+    a1.media_id = audio.id;
+    a1.source_out_ms = 2000;
+    a1.timeline_start_ms = 0;
+    Clip a2 = a1;
+    a2.id = "a2";
+    a2.media_id = audio2.id;
+    assert(still_project.add_clip("audio-only", a1));
+    assert(still_project.add_clip("audio-2-track", a2));
+    assert(still_project.active_audio_clips_at(500).size() == 2);
+    assert(still_project.set_track_muted("audio-only", true));
+    assert(still_project.active_audio_clips_at(500).size() == 1);
+    assert(still_project.set_track_solo("audio-only", true));
+    assert(still_project.active_audio_clips_at(500).size() == 1);
+    assert(still_project.active_audio_clips_at(500).front().track->id == "audio-only");
+    assert(still_project.set_track_solo("audio-only", false));
+    assert(still_project.set_track_muted("audio-only", false));
+
+    // Keyframes + split clamping + validation
+    std::vector<Keyframe> kfs = {
+        {KeyframeProperty::Scale, 0, 1.0, EasingKind::Linear},
+        {KeyframeProperty::Scale, 2000, 2.0, EasingKind::Linear},
+        {KeyframeProperty::Opacity, 0, 0.0, EasingKind::EaseInOut},
+        {KeyframeProperty::Opacity, 1000, 1.0, EasingKind::Linear},
+    };
+    assert(still_project.set_clip_keyframes("overlay-1", "still-clip", kfs));
+    assert(!still_project.set_clip_keyframes("audio-only", "a1", kfs));
+    const auto& kf_clip = still_project.tracks()[1].clips.back();
+    assert(std::abs(still_project.evaluate_keyframe(kf_clip, KeyframeProperty::Scale, 1000, 1.0) - 1.5) < 1e-6);
+    assert(std::abs(still_project.evaluate_keyframe(kf_clip, KeyframeProperty::Opacity, 500, 1.0) - 0.5) < 1e-6);
+
+    // Split clip with fade/animation longer than half and keyframes across split
+    assert(still_project.set_clip_animation("overlay-1", "still-clip", ClipAnimation{AnimationKind::ZoomIn, 4000}));
+    assert(still_project.set_transition("overlay-1", "still-clip", Transition{TransitionKind::Fade, 3000, 2500, 2500}));
+    const auto split_kf_right = still_project.split_clip("overlay-1", "still-clip", 1500);
+    assert(split_kf_right.has_value());
+    assert(still_project.validate(&error));
+
+    // Snapping to clip boundaries and playhead
+    assert(still_project.snap_time(1180, 50, "overlay-clip", 3000) == 1200);
+    assert(still_project.snap_time(2970, 50, "", 3000) == 3000);
+
+    // update_media_info cannot shrink duration below existing clip source_out_ms
+    assert(!still_project.update_media_info("still-1", 1000, 100, 100));
+    assert(still_project.update_media_info("still-1", 5000, 800, 600));
+
+    // Track reorder & remove
+    assert(still_project.move_track("audio-2-track", 0));
+    assert(still_project.tracks().front().id == "audio-2-track");
+    assert(still_project.remove_track("audio-2-track"));
+    assert(still_project.validate(&error));
+
     return 0;
 }

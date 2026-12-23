@@ -63,6 +63,7 @@ private:
     void stop_timeline_audio();
     void update_timeline_audio();
     void render_preview_frame();
+    void export_video();
     void add_media_to_track(const QString& media_id, const QString& track_id,
                             std::int64_t timeline_start_ms);
 
@@ -96,6 +97,8 @@ private:
     QPushButton* transition_button_ = nullptr;
     QPushButton* volume_button_ = nullptr;
     QPushButton* timeline_audio_button_ = nullptr;
+    QPushButton* snap_button_ = nullptr;
+    QPushButton* export_button_ = nullptr;
     struct AudioMixChannel {
         QMediaPlayer* player = nullptr;
         QAudioOutput* output = nullptr;

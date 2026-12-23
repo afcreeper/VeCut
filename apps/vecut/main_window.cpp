@@ -2,6 +2,7 @@
 #include "media_probe.h"
 #include "gpu_preview_widget.h"
 #include "preview_shader_library.h"
+#include "video_exporter.h"
 
 #include <QFileDialog>
 #include <QDir>
@@ -29,7 +30,6 @@
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <QAbstractItemView>
-#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -58,6 +58,9 @@
 #include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QProgressBar>
+#include <QInputDialog>
+#include <QCheckBox>
 #include <QResizeEvent>
 #include <QTimer>
 #include <QSplitter>
@@ -282,16 +285,35 @@ public:
         update();
     }
 
+    void setPixelsPerSecond(double pps) {
+        pixels_per_second_ = std::clamp(pps, 30.0, 240.0);
+        refresh();
+    }
+    double pixelsPerSecond() const noexcept { return pixels_per_second_; }
+
+    void setSnappingEnabled(bool enabled) { snapping_enabled_ = enabled; }
+    bool snappingEnabled() const noexcept { return snapping_enabled_; }
+
+    void setPlayheadMs(std::int64_t ms) {
+        playhead_ms_ = std::max<std::int64_t>(0, ms);
+        update();
+    }
+    std::int64_t playheadMs() const noexcept { return playhead_ms_; }
+
     std::function<void(const QString&, const QString&, std::int64_t)> on_media_dropped;
     std::function<void(const QString&, const QString&, std::int64_t,
                        std::int64_t, std::int64_t)> on_clip_edited;
+    std::function<void(const QString&, const QString&, const QString&, std::int64_t)> on_clip_moved_track;
     std::function<void(const QString&, const QString&)> on_clip_selected;
     std::function<void()> on_clip_edit_started;
+    std::function<void(std::int64_t)> on_playhead_changed;
+    std::function<void(const QString&, const QString&)> on_track_toggle;
+    std::function<void(const QString&)> on_track_rename_requested;
 
     QSize sizeHint() const override {
         std::int64_t duration = project_ ? project_->duration_ms() : 0;
         const int content_width = kTrackLabelWidth +
-            static_cast<int>((duration / 1000.0 + 10.0) * kPixelsPerSecond) + 40;
+            static_cast<int>((duration / 1000.0 + 10.0) * pixels_per_second_) + 40;
         const int rows = project_ ? static_cast<int>(project_->tracks().size()) : 0;
         return QSize(std::max(900, content_width),
                      kRulerHeight + std::max(1, rows) * kTrackRowHeight + 8);
@@ -307,77 +329,115 @@ protected:
         painter.setPen(QColor("#8992a4"));
         painter.setFont(QFont("Sans Serif", 9, QFont::DemiBold));
         painter.drawText(QRect(10, 0, kTrackLabelWidth - 18, kRulerHeight),
-                         Qt::AlignVCenter, "TRACK");
-        const int timeline_width = width() - kTrackLabelWidth;
-        const int tick_step = static_cast<int>(5 * kPixelsPerSecond);
+                         Qt::AlignVCenter, "TRACKS");
+        const int step_sec = pixels_per_second_ < 50.0 ? 5 : (pixels_per_second_ < 100.0 ? 2 : 1);
+        const int tick_step = std::max(24, static_cast<int>(step_sec * pixels_per_second_));
         for (int x = kTrackLabelWidth, seconds = 0; x < width();
-             x += tick_step, seconds += 5) {
+             x += tick_step, seconds += step_sec) {
             painter.setPen(QColor("#393742"));
             painter.drawLine(x, kRulerHeight - 5, x, height());
             painter.setPen(QColor("#aab2c0"));
             painter.drawText(QRect(x + 5, 2, tick_step - 8, kRulerHeight - 4),
                              Qt::AlignVCenter, QString("%1s").arg(seconds));
         }
-        Q_UNUSED(timeline_width);
 
         if (!project_ || project_->tracks().empty()) {
             painter.setPen(QColor("#929aaa"));
             painter.drawText(QRect(kTrackLabelWidth + 12, kRulerHeight + 8,
                                    width() - kTrackLabelWidth - 24, 52),
                              Qt::AlignVCenter, "Add a video or audio track, then drag media here");
-            return;
-        }
+        } else {
+            for (std::size_t row = 0; row < project_->tracks().size(); ++row) {
+                const auto& track = project_->tracks()[row];
+                const int y = kRulerHeight + static_cast<int>(row) * kTrackRowHeight;
+                painter.fillRect(QRect(0, y, width(), kTrackRowHeight - 2),
+                                 row % 2 == 0 ? QColor("#1B1922") : QColor("#15131B"));
+                painter.setPen(QColor("#e1e5ee"));
+                painter.setFont(QFont("Sans Serif", 9, QFont::DemiBold));
+                painter.drawText(QRect(10, y + 4, kTrackLabelWidth - 18, 22),
+                                 Qt::AlignVCenter,
+                                 QString::fromStdString(track.name));
+                painter.setPen(QColor("#7e899b"));
+                painter.setFont(QFont("Sans Serif", 7, QFont::Bold));
+                const QString kind_label = track.kind == vecut::TrackKind::Audio
+                    ? QStringLiteral("AUDIO")
+                    : (track.kind == vecut::TrackKind::Overlay ? QStringLiteral("OVERLAY") : QStringLiteral("VIDEO"));
+                painter.drawText(QRect(10, y + 26, 52, 16), Qt::AlignVCenter, kind_label);
 
-        for (std::size_t row = 0; row < project_->tracks().size(); ++row) {
-            const auto& track = project_->tracks()[row];
-            const int y = kRulerHeight + static_cast<int>(row) * kTrackRowHeight;
-            painter.fillRect(QRect(0, y, width(), kTrackRowHeight - 2),
-                             row % 2 == 0 ? QColor("#1B1922") : QColor("#15131B"));
-            painter.setPen(QColor("#e1e5ee"));
-            painter.setFont(QFont("Sans Serif", 9, QFont::DemiBold));
-            painter.drawText(QRect(10, y + 4, kTrackLabelWidth - 18, 25),
-                             Qt::AlignVCenter,
-                             QString::fromStdString(track.name));
-            painter.setPen(QColor("#7e899b"));
-            painter.setFont(QFont("Sans Serif", 8));
-            painter.drawText(QRect(10, y + 29, kTrackLabelWidth - 18, 20),
-                             Qt::AlignVCenter,
-                             track.kind == vecut::TrackKind::Audio ? "AUDIO" : "VIDEO");
-            painter.setPen(QColor("#393742"));
-            painter.drawLine(kTrackLabelWidth, y, width(), y);
+                auto draw_badge = [&](int bx, const QString& label, bool active, const QColor& active_col) {
+                    const QRect r(bx, y + 45, 22, 17);
+                    painter.setPen(QPen(active ? active_col : QColor("#393742"), 1));
+                    painter.setBrush(active ? active_col.darker(160) : QColor("#24222c"));
+                    painter.drawRoundedRect(r, 4, 4);
+                    painter.setPen(active ? QColor("#ffffff") : QColor("#8e95a5"));
+                    painter.setFont(QFont("Sans Serif", 7, QFont::Bold));
+                    painter.drawText(r, Qt::AlignCenter, label);
+                };
+                draw_badge(10, "M", track.muted, QColor("#e5534b"));
+                draw_badge(36, "S", track.solo, QColor("#d29922"));
+                if (track.kind != vecut::TrackKind::Audio) {
+                    draw_badge(62, "V", track.visible, QColor("#39d353"));
+                }
 
-            for (const auto& clip : track.clips) {
-                const auto media = std::find_if(project_->media().begin(),
-                    project_->media().end(), [&](const vecut::MediaAsset& item) {
-                        return item.id == clip.media_id;
-                    });
-                if (media == project_->media().end()) continue;
-                const auto clip_duration = clip.source_out_ms - clip.source_in_ms;
-                const int x = kTrackLabelWidth +
-                    static_cast<int>(clip.timeline_start_ms * kPixelsPerSecond / 1000.0);
-                const int w = std::max(28, static_cast<int>(
-                    clip_duration * kPixelsPerSecond / 1000.0));
-                const QRect clip_rect(x, y + 12, w, 44);
-                QColor fill = media->kind == vecut::MediaKind::Audio
-                    ? QColor("#168A36")
-                    : (media->kind == vecut::MediaKind::Image
-                        ? QColor("#39D353") : QColor("#168A36"));
-                painter.setPen(selected_clip_id_ == QString::fromStdString(clip.id)
-                    ? QPen(QColor("#39D353"), 2) : QPen(fill.lighter(135), 1));
-                painter.setBrush(fill);
-                painter.drawRoundedRect(clip_rect, 5, 5);
-                painter.setPen(QColor("#ffffff"));
-                painter.setFont(QFont("Sans Serif", 8, QFont::DemiBold));
-                const QString name = QString::fromStdString(media->display_name);
-                const QString text = painter.fontMetrics().elidedText(
-                    name, Qt::ElideRight, std::max(8, w - 18));
-                painter.drawText(clip_rect.adjusted(9, 0, -8, 0),
-                                 Qt::AlignVCenter | Qt::AlignLeft, text);
-                painter.setPen(QPen(QColor("#e6edf7"), 2));
-                painter.drawLine(x + 4, y + 20, x + 4, y + 48);
-                painter.drawLine(x + w - 4, y + 20, x + w - 4, y + 48);
+                painter.setPen(QColor("#393742"));
+                painter.drawLine(kTrackLabelWidth, y, width(), y);
+
+                for (const auto& clip : track.clips) {
+                    const auto media = std::find_if(project_->media().begin(),
+                        project_->media().end(), [&](const vecut::MediaAsset& item) {
+                            return item.id == clip.media_id;
+                        });
+                    if (media == project_->media().end()) continue;
+                    const auto clip_duration = clip.source_out_ms - clip.source_in_ms;
+                    const int x = kTrackLabelWidth +
+                        static_cast<int>(clip.timeline_start_ms * pixels_per_second_ / 1000.0);
+                    const int w = std::max(28, static_cast<int>(
+                        clip_duration * pixels_per_second_ / 1000.0));
+                    const QRect clip_rect(x, y + 12, w, 44);
+                    QColor fill = media->kind == vecut::MediaKind::Audio
+                        ? QColor("#5A3E85")
+                        : (track.kind == vecut::TrackKind::Overlay
+                            ? QColor("#2B5B84")
+                            : (media->kind == vecut::MediaKind::Image
+                                ? QColor("#238636") : QColor("#166534")));
+                    if ((track.kind != vecut::TrackKind::Audio && !track.visible) || track.muted) {
+                        fill = fill.darker(150);
+                    }
+                    painter.setPen(selected_clip_id_ == QString::fromStdString(clip.id)
+                        ? QPen(QColor("#39D353"), 2) : QPen(fill.lighter(135), 1));
+                    painter.setBrush(fill);
+                    painter.drawRoundedRect(clip_rect, 5, 5);
+                    painter.setPen(QColor("#ffffff"));
+                    painter.setFont(QFont("Sans Serif", 8, QFont::DemiBold));
+                    QString label = QString::fromStdString(media->display_name);
+                    if (clip.incoming_transition.kind != vecut::TransitionKind::None) label += " [T]";
+                    if (!clip.keyframes.empty()) label += " [KF]";
+                    const QString text = painter.fontMetrics().elidedText(
+                        label, Qt::ElideRight, std::max(8, w - 18));
+                    painter.drawText(clip_rect.adjusted(9, 0, -8, 0),
+                                     Qt::AlignVCenter | Qt::AlignLeft, text);
+                    painter.setPen(QPen(QColor("#e6edf7"), 2));
+                    painter.drawLine(x + 4, y + 20, x + 4, y + 48);
+                    painter.drawLine(x + w - 4, y + 20, x + w - 4, y + 48);
+                }
             }
         }
+
+        if (snap_guide_ms_ >= 0) {
+            const int sx = kTrackLabelWidth +
+                static_cast<int>(snap_guide_ms_ * pixels_per_second_ / 1000.0);
+            painter.setPen(QPen(QColor("#f0b429"), 1, Qt::DashLine));
+            painter.drawLine(sx, kRulerHeight, sx, height());
+        }
+
+        const int px = kTrackLabelWidth +
+            static_cast<int>(playhead_ms_ * pixels_per_second_ / 1000.0);
+        painter.setPen(QPen(QColor("#39D353"), 2));
+        painter.drawLine(px, 0, px, height());
+        painter.setBrush(QColor("#39D353"));
+        painter.setPen(Qt::NoPen);
+        const QPolygon handle({QPoint(px - 6, 0), QPoint(px + 6, 0), QPoint(px, 10)});
+        painter.drawPolygon(handle);
     }
 
     void dragEnterEvent(QDragEnterEvent* event) override {
@@ -404,12 +464,28 @@ protected:
             return;
         }
         const auto& track = project_->tracks()[static_cast<std::size_t>(row)];
-        const auto timeline_ms = static_cast<std::int64_t>(std::max(
-            0.0, (point.x() - kTrackLabelWidth) * 1000.0 / kPixelsPerSecond));
+        std::int64_t timeline_ms = static_cast<std::int64_t>(std::max(
+            0.0, (point.x() - kTrackLabelWidth) * 1000.0 / pixels_per_second_));
+        if (snapping_enabled_) {
+            const auto tolerance_ms = static_cast<std::int64_t>(12000.0 / pixels_per_second_);
+            timeline_ms = project_->snap_time(timeline_ms, tolerance_ms, {}, playhead_ms_);
+        }
         on_media_dropped(QString::fromUtf8(
             event->mimeData()->data(kMediaMimeType)),
             QString::fromStdString(track.id), timeline_ms);
         event->acceptProposedAction();
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if (!project_ || event->position().x() >= kTrackLabelWidth) {
+            QWidget::mouseDoubleClickEvent(event);
+            return;
+        }
+        const int row = track_index_at(event->position().toPoint().y());
+        if (row >= 0 && on_track_rename_requested) {
+            const auto& track = project_->tracks()[static_cast<std::size_t>(row)];
+            on_track_rename_requested(QString::fromStdString(track.id));
+        }
     }
 
     void mousePressEvent(QMouseEvent* event) override {
@@ -418,7 +494,29 @@ protected:
             return;
         }
         const QPoint point = event->position().toPoint();
+        if (point.y() < kRulerHeight && point.x() >= kTrackLabelWidth) {
+            const auto ms = static_cast<std::int64_t>(std::max(
+                0.0, (point.x() - kTrackLabelWidth) * 1000.0 / pixels_per_second_));
+            setPlayheadMs(ms);
+            if (on_playhead_changed) on_playhead_changed(ms);
+            drag_mode_ = DragMode::Scrub;
+            return;
+        }
+
         const int row = track_index_at(point.y());
+        if (row >= 0 && point.x() < kTrackLabelWidth) {
+            const auto& track = project_->tracks()[static_cast<std::size_t>(row)];
+            const int row_y = kRulerHeight + row * kTrackRowHeight;
+            if (point.y() >= row_y + 44 && point.y() <= row_y + 64 && on_track_toggle) {
+                const QString tid = QString::fromStdString(track.id);
+                if (point.x() >= 10 && point.x() <= 32) { on_track_toggle(tid, "mute"); return; }
+                if (point.x() >= 36 && point.x() <= 58) { on_track_toggle(tid, "solo"); return; }
+                if (point.x() >= 62 && point.x() <= 84 && track.kind != vecut::TrackKind::Audio) {
+                    on_track_toggle(tid, "visible"); return;
+                }
+            }
+        }
+
         if (row < 0) {
             selected_clip_id_.clear();
             drag_mode_ = DragMode::None;
@@ -445,9 +543,9 @@ protected:
         original_in_ms_ = hit->source_in_ms;
         original_out_ms_ = hit->source_out_ms;
         const int clip_x = kTrackLabelWidth +
-            static_cast<int>(hit->timeline_start_ms * kPixelsPerSecond / 1000.0);
+            static_cast<int>(hit->timeline_start_ms * pixels_per_second_ / 1000.0);
         const int clip_width = std::max(28, static_cast<int>(
-            (hit->source_out_ms - hit->source_in_ms) * kPixelsPerSecond / 1000.0));
+            (hit->source_out_ms - hit->source_in_ms) * pixels_per_second_ / 1000.0));
         if (point.x() <= clip_x + kTrimHandleWidth)
             drag_mode_ = DragMode::TrimLeft;
         else if (point.x() >= clip_x + clip_width - kTrimHandleWidth)
@@ -458,18 +556,35 @@ protected:
     }
 
     void mouseMoveEvent(QMouseEvent* event) override {
+        if (drag_mode_ == DragMode::Scrub) {
+            const auto ms = static_cast<std::int64_t>(std::max(
+                0.0, (event->position().x() - kTrackLabelWidth) * 1000.0 / pixels_per_second_));
+            setPlayheadMs(ms);
+            if (on_playhead_changed) on_playhead_changed(ms);
+            return;
+        }
         if (drag_mode_ == DragMode::None || !project_ || !on_clip_edited) {
             QWidget::mouseMoveEvent(event);
             return;
         }
         const auto delta = static_cast<std::int64_t>(std::llround(
-            (event->position().x() - drag_origin_x_) * 1000.0 / kPixelsPerSecond));
+            (event->position().x() - drag_origin_x_) * 1000.0 / pixels_per_second_));
         std::int64_t start = original_start_ms_;
         std::int64_t source_in = original_in_ms_;
         std::int64_t source_out = original_out_ms_;
+        snap_guide_ms_ = -1;
 
         if (drag_mode_ == DragMode::Move) {
             start = std::max<std::int64_t>(0, original_start_ms_ + delta);
+            if (snapping_enabled_) {
+                const auto tolerance_ms = static_cast<std::int64_t>(10000.0 / pixels_per_second_);
+                const auto snapped = project_->snap_time(
+                    start, tolerance_ms, drag_clip_id_.toStdString(), playhead_ms_);
+                if (snapped != start) {
+                    start = snapped;
+                    snap_guide_ms_ = snapped;
+                }
+            }
         } else if (drag_mode_ == DragMode::TrimLeft) {
             const auto min_delta = std::max(-original_start_ms_, -original_in_ms_);
             const auto max_delta = original_out_ms_ - original_in_ms_ - 1;
@@ -482,10 +597,26 @@ protected:
             source_out = std::clamp(original_out_ms_ + delta,
                                     original_in_ms_ + 1, maximum);
         }
+
         if (!drag_history_saved_ && on_clip_edit_started) {
             on_clip_edit_started();
             drag_history_saved_ = true;
         }
+
+        if (drag_mode_ == DragMode::Move && on_clip_moved_track) {
+            const int hover_row = track_index_at(event->position().toPoint().y());
+            if (hover_row >= 0) {
+                const QString target_track_id = QString::fromStdString(
+                    project_->tracks()[static_cast<std::size_t>(hover_row)].id);
+                if (target_track_id != drag_track_id_) {
+                    on_clip_moved_track(drag_track_id_, drag_clip_id_, target_track_id, start);
+                    drag_track_id_ = target_track_id;
+                    refresh();
+                    return;
+                }
+            }
+        }
+
         on_clip_edited(drag_track_id_, drag_clip_id_, start, source_in, source_out);
         refresh();
     }
@@ -494,18 +625,19 @@ protected:
         if (event->button() == Qt::LeftButton) {
             drag_mode_ = DragMode::None;
             drag_history_saved_ = false;
+            snap_guide_ms_ = -1;
             unsetCursor();
+            update();
         }
         QWidget::mouseReleaseEvent(event);
     }
 
 private:
-    enum class DragMode { None, Move, TrimLeft, TrimRight };
-    static constexpr int kTrackLabelWidth = 112;
+    enum class DragMode { None, Move, TrimLeft, TrimRight, Scrub };
+    static constexpr int kTrackLabelWidth = 116;
     static constexpr int kRulerHeight = 30;
     static constexpr int kTrackRowHeight = 70;
     static constexpr int kTrimHandleWidth = 8;
-    static constexpr double kPixelsPerSecond = 80.0;
 
     int track_index_at(int y) const {
         if (!project_ || y < kRulerHeight) return -1;
@@ -518,9 +650,9 @@ private:
         if (y < row_y + 12 || y > row_y + 56) return nullptr;
         for (const auto& clip : track.clips) {
             const int clip_x = kTrackLabelWidth +
-                static_cast<int>(clip.timeline_start_ms * kPixelsPerSecond / 1000.0);
+                static_cast<int>(clip.timeline_start_ms * pixels_per_second_ / 1000.0);
             const int clip_width = std::max(28, static_cast<int>(
-                (clip.source_out_ms - clip.source_in_ms) * kPixelsPerSecond / 1000.0));
+                (clip.source_out_ms - clip.source_in_ms) * pixels_per_second_ / 1000.0));
             if (x >= clip_x && x <= clip_x + clip_width) return &clip;
         }
         return nullptr;
@@ -545,6 +677,10 @@ private:
     }
 
     const vecut::Project* project_ = nullptr;
+    double pixels_per_second_ = 80.0;
+    bool snapping_enabled_ = true;
+    std::int64_t playhead_ms_ = 0;
+    std::int64_t snap_guide_ms_ = -1;
     QString selected_clip_id_;
     QString drag_track_id_;
     QString drag_clip_id_;
@@ -589,11 +725,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     import_button->setIcon(vecut_icon(VeCutIcon::Import));
     import_button->setObjectName("primaryButton");
     import_button->setMinimumHeight(42);
+    export_button_ = new QPushButton("Export MP4", root);
+    export_button_->setIcon(vecut_icon(VeCutIcon::Export));
+    export_button_->setMinimumHeight(42);
     toolbar->addWidget(open_button);
     toolbar->addWidget(save_button);
     toolbar->addWidget(undo_button_);
     toolbar->addWidget(redo_button_);
     toolbar->addWidget(import_button);
+    toolbar->addWidget(export_button_);
+    connect(export_button_, &QPushButton::clicked, this, [this] { export_video(); });
     outer->addLayout(toolbar);
 
     workspace_ = new QSplitter(Qt::Horizontal, root);
@@ -746,8 +887,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             if (player != preview_player_) return;
             current_preview_frame_ = QImage();
             preview_label_->setPixmap(QPixmap());
-            preview_label_->setText(QString("Preview could not play this file\
-%1").arg(error));
+            preview_label_->setText(QString("Preview could not play this file\n%1").arg(error));
             preview_stack_->setCurrentWidget(preview_label_);
             status_label_->setText("Preview playback error.");
         });
@@ -793,6 +933,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     add_audio_button_->setToolTip("Add an audio track");
     add_video_button_->setMinimumHeight(40);
     add_audio_button_->setMinimumHeight(40);
+    snap_button_ = new QPushButton("Snap: On", timeline_panel_);
+    snap_button_->setCheckable(true);
+    snap_button_->setChecked(true);
+    snap_button_->setToolTip("Toggle snapping to clip boundaries and playhead");
+    auto* zoom_out_button = new QPushButton("-", timeline_panel_);
+    zoom_out_button->setToolTip("Zoom out timeline");
+    zoom_out_button->setFixedWidth(34);
+    auto* zoom_in_button = new QPushButton("+", timeline_panel_);
+    zoom_in_button->setToolTip("Zoom in timeline");
+    zoom_in_button->setFixedWidth(34);
+
     timeline_toolbar->addWidget(split_button_);
     timeline_toolbar->addWidget(trim_button_);
     timeline_toolbar->addWidget(transition_button_);
@@ -802,6 +953,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     timeline_audio_button_->setToolTip("Play or stop the timeline audio mix");
     timeline_toolbar->addWidget(timeline_audio_button_);
     timeline_toolbar->addWidget(remove_clip_button_);
+    timeline_toolbar->addWidget(snap_button_);
+    timeline_toolbar->addWidget(zoom_out_button);
+    timeline_toolbar->addWidget(zoom_in_button);
     timeline_toolbar->addWidget(add_video_button_);
     timeline_toolbar->addWidget(add_audio_button_);
     timeline_layout->addLayout(timeline_toolbar);
@@ -813,6 +967,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     timeline_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     timeline_widget_ = new TimelineWidget();
     timeline_widget_->setProject(&project_);
+    connect(snap_button_, &QPushButton::toggled, this, [this](bool checked) {
+        if (timeline_widget_) timeline_widget_->setSnappingEnabled(checked);
+        snap_button_->setText(checked ? "Snap: On" : "Snap: Off");
+    });
+    connect(zoom_out_button, &QPushButton::clicked, this, [this] {
+        if (timeline_widget_)
+            timeline_widget_->setPixelsPerSecond(timeline_widget_->pixelsPerSecond() - 20.0);
+    });
+    connect(zoom_in_button, &QPushButton::clicked, this, [this] {
+        if (timeline_widget_)
+            timeline_widget_->setPixelsPerSecond(timeline_widget_->pixelsPerSecond() + 20.0);
+    });
     timeline_widget_->on_media_dropped =
         [this](const QString& media_id, const QString& track_id, std::int64_t timeline_ms) {
             add_media_to_track(media_id, track_id, timeline_ms);
@@ -854,11 +1020,51 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                std::int64_t source_in_ms, std::int64_t source_out_ms) {
             const auto track = track_id.toStdString();
             const auto clip = clip_id.toStdString();
-            if (project_.trim_clip(track, clip, source_in_ms, source_out_ms) &&
-                project_.move_clip_to_time(track, clip, start_ms)) {
-                timeline_widget_->refresh();
+            if (project_.trim_clip(track, clip, source_in_ms, source_out_ms)) {
+                project_.move_clip_to_time(track, clip, start_ms);
             }
         };
+    timeline_widget_->on_clip_moved_track =
+        [this](const QString& from_track, const QString& clip_id,
+               const QString& to_track, std::int64_t start_ms) {
+            if (project_.move_clip_to_track(from_track.toStdString(), clip_id.toStdString(),
+                                            to_track.toStdString(), start_ms)) {
+                selected_track_id_ = to_track;
+                status_label_->setText(QString("Moved clip to track %1.").arg(to_track));
+            }
+        };
+    timeline_widget_->on_playhead_changed = [this](std::int64_t ms) {
+        status_label_->setText(QString("Playhead: %1 s").arg(static_cast<double>(ms) / 1000.0, 0, 'f', 2));
+    };
+    timeline_widget_->on_track_toggle = [this](const QString& track_id, const QString& action) {
+        const auto tid = track_id.toStdString();
+        const auto it = std::find_if(project_.tracks().begin(), project_.tracks().end(),
+            [&](const vecut::Track& t) { return t.id == tid; });
+        if (it == project_.tracks().end()) return;
+        push_undo_state();
+        if (action == "mute") project_.set_track_muted(tid, !it->muted);
+        else if (action == "solo") project_.set_track_solo(tid, !it->solo);
+        else if (action == "visible") project_.set_track_visible(tid, !it->visible);
+        timeline_widget_->refresh();
+    };
+    timeline_widget_->on_track_rename_requested = [this](const QString& track_id) {
+        const auto tid = track_id.toStdString();
+        const auto it = std::find_if(project_.tracks().begin(), project_.tracks().end(),
+            [&](const vecut::Track& t) { return t.id == tid; });
+        if (it == project_.tracks().end()) return;
+        bool ok = false;
+        const QString new_name = QInputDialog::getText(
+            this, "Rename track", "Track name:", QLineEdit::Normal,
+            QString::fromStdString(it->name), &ok).trimmed();
+        if (!ok || new_name.isEmpty()) return;
+        push_undo_state();
+        if (project_.rename_track(tid, new_name.toStdString())) {
+            timeline_widget_->refresh();
+        } else if (!undo_stack_.empty()) {
+            undo_stack_.pop_back();
+            update_history_buttons();
+        }
+    };
     timeline_scroll->setWidget(timeline_widget_);
     timeline_scroll->setMinimumHeight(110);
     timeline_scroll->setMaximumHeight(180);
@@ -1108,6 +1314,7 @@ void MainWindow::update_history_buttons() {
 
 void MainWindow::undo_edit() {
     if (undo_stack_.empty()) return;
+    if (preview_effect_timer_) preview_effect_timer_->stop();
     redo_stack_.push_back(project_);
     project_ = undo_stack_.back();
     undo_stack_.pop_back();
@@ -1124,6 +1331,7 @@ void MainWindow::undo_edit() {
 
 void MainWindow::redo_edit() {
     if (redo_stack_.empty()) return;
+    if (preview_effect_timer_) preview_effect_timer_->stop();
     undo_stack_.push_back(project_);
     project_ = redo_stack_.back();
     redo_stack_.pop_back();
@@ -1262,8 +1470,7 @@ void MainWindow::show_media_file_picker() {
     scan_roots << QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)
                << QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)
                << QStandardPaths::writableLocation(QStandardPaths::MusicLocation)
-               << QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)
-               << QDir::homePath();
+               << QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     scan_roots.removeDuplicates();
 
     for (const QString& root : scan_roots) {
@@ -1643,16 +1850,22 @@ void MainWindow::add_track(vecut::TrackKind kind) {
     vecut::Track track;
     track.kind = kind;
     if (kind == vecut::TrackKind::Audio) {
-        track.name = "Audio " + std::to_string(++audio_track_count_);
+        track.name = "Audio " + std::to_string(audio_track_count_ + 1);
     } else {
-        track.name = "Video " + std::to_string(++video_track_count_);
+        track.name = "Video " + std::to_string(video_track_count_ + 1);
     }
     const std::string name = track.name;
     push_undo_state();
     if (!project_.add_track(std::move(track))) {
+        if (!undo_stack_.empty()) {
+            undo_stack_.pop_back();
+            update_history_buttons();
+        }
         status_label_->setText("Could not add track.");
         return;
     }
+    if (kind == vecut::TrackKind::Audio) ++audio_track_count_;
+    else ++video_track_count_;
     update_track_list();
     status_label_->setText(QString::fromStdString(name) + " added.");
 }
@@ -1839,6 +2052,25 @@ void MainWindow::render_preview_frame() {
             case vecut::AnimationKind::None: break;
             }
         }
+
+        if (!selected_clip->keyframes.empty()) {
+            effects.opacity = static_cast<float>(std::clamp(
+                project_.evaluate_keyframe(*selected_clip, vecut::KeyframeProperty::Opacity,
+                                           clip_elapsed_ms, effects.opacity),
+                0.0, 1.0));
+            effects.zoom = static_cast<float>(std::max(0.05,
+                project_.evaluate_keyframe(*selected_clip, vecut::KeyframeProperty::Scale,
+                                           clip_elapsed_ms, effects.zoom)));
+            effects.rotation_degrees = static_cast<float>(
+                project_.evaluate_keyframe(*selected_clip, vecut::KeyframeProperty::Rotation,
+                                           clip_elapsed_ms, effects.rotation_degrees));
+            effects.pan_x = static_cast<float>(
+                project_.evaluate_keyframe(*selected_clip, vecut::KeyframeProperty::PanX,
+                                           clip_elapsed_ms, effects.pan_x));
+            effects.pan_y = static_cast<float>(
+                project_.evaluate_keyframe(*selected_clip, vecut::KeyframeProperty::PanY,
+                                           clip_elapsed_ms, effects.pan_y));
+        }
     }
 
     gpu_preview_->set_effects(effects);
@@ -1991,6 +2223,7 @@ void MainWindow::save_project(bool save_as) {
         item.insert("kind", static_cast<int>(track.kind));
         item.insert("muted", track.muted);
         item.insert("visible", track.visible);
+        item.insert("solo", track.solo);
 
         QJsonArray clips;
         for (const auto& clip : track.clips) {
@@ -2009,6 +2242,18 @@ void MainWindow::save_project(bool save_as) {
             clip_item.insert("transitionFadeInMs", static_cast<double>(clip.incoming_transition.fade_in_ms));
             clip_item.insert("transitionFadeOutMs", static_cast<double>(clip.incoming_transition.fade_out_ms));
             clip_item.insert("volume", clip.volume);
+            if (!clip.keyframes.empty()) {
+                QJsonArray kf_array;
+                for (const auto& kf : clip.keyframes) {
+                    QJsonObject kf_obj;
+                    kf_obj.insert("property", static_cast<int>(kf.property));
+                    kf_obj.insert("timeMs", static_cast<double>(kf.time_ms));
+                    kf_obj.insert("value", kf.value);
+                    kf_obj.insert("easing", static_cast<int>(kf.easing));
+                    kf_array.append(kf_obj);
+                }
+                clip_item.insert("keyframes", kf_array);
+            }
             clips.append(clip_item);
         }
         item.insert("clips", clips);
@@ -2131,6 +2376,7 @@ void MainWindow::open_project() {
         track.kind = static_cast<vecut::TrackKind>(kind);
         track.muted = item.value("muted").toBool(false);
         track.visible = item.value("visible").toBool(true);
+        track.solo = item.value("solo").toBool(false);
         if (!loaded.add_track(std::move(track))) {
             status_label_->setText("Project contains duplicate or invalid tracks.");
             return;
@@ -2180,7 +2426,25 @@ void MainWindow::open_project() {
                 read_integer(item, "fadeOutMs", 0));
             clip.animation.kind = static_cast<vecut::AnimationKind>(animation_kind);
             clip.animation.duration_ms = read_integer(item, "animationDurationMs", 0);
-            clip.volume = item.value("volume").toDouble(1.0);
+            const QJsonValue vol_val = item.value("volume");
+            clip.volume = vol_val.isDouble() ? vol_val.toDouble() : 1.0;
+            if (item.value("keyframes").isArray()) {
+                for (const QJsonValue& kf_val : item.value("keyframes").toArray()) {
+                    if (!kf_val.isObject()) continue;
+                    const QJsonObject kf_obj = kf_val.toObject();
+                    const int prop = kf_obj.value("property").toInt(-1);
+                    const int easing = kf_obj.value("easing").toInt(0);
+                    if (prop < static_cast<int>(vecut::KeyframeProperty::Opacity) ||
+                        prop > static_cast<int>(vecut::KeyframeProperty::PanY)) continue;
+                    vecut::Keyframe kf;
+                    kf.property = static_cast<vecut::KeyframeProperty>(prop);
+                    kf.time_ms = read_integer(kf_obj, "timeMs", 0);
+                    kf.value = kf_obj.value("value").isDouble() ? kf_obj.value("value").toDouble() : 1.0;
+                    kf.easing = easing == static_cast<int>(vecut::EasingKind::EaseInOut)
+                        ? vecut::EasingKind::EaseInOut : vecut::EasingKind::Linear;
+                    clip.keyframes.push_back(kf);
+                }
+            }
             if (!loaded.add_clip(track_id.toStdString(), std::move(clip))) {
                 status_label_->setText("Project contains a clip with invalid media, timing or track data.");
                 return;
@@ -2199,6 +2463,10 @@ void MainWindow::open_project() {
     redo_stack_.clear();
     update_history_buttons();
     stop_timeline_audio();
+    if (preview_effect_timer_) preview_effect_timer_->stop();
+    selected_track_id_.clear();
+    selected_clip_id_.clear();
+    if (timeline_widget_) timeline_widget_->selectClip({});
     preview_player_->stop();
     preview_player_->setSource(QUrl());
     project_ = std::move(loaded);
@@ -2652,4 +2920,94 @@ void MainWindow::remove_selected_clip() {
 
 void MainWindow::update_track_list() {
     if (timeline_widget_) timeline_widget_->refresh();
+}
+
+void MainWindow::export_video() {
+    std::string validation_error;
+    if (!project_.validate(&validation_error)) {
+        QMessageBox::warning(this, "Export MP4", QString::fromStdString(validation_error));
+        return;
+    }
+    if (project_.duration_ms() <= 0) {
+        QMessageBox::information(this, "Export MP4",
+                                 "Add at least one clip to the timeline before exporting.");
+        return;
+    }
+    if (vecut::VideoExporter::find_ffmpeg_executable().isEmpty()) {
+        QMessageBox::warning(
+            this, "FFmpeg not found",
+            "FFmpeg was not found on PATH.\n\nInstall FFmpeg and ensure 'ffmpeg' is available on PATH to export MP4 videos.");
+        return;
+    }
+
+    QDialog settings_dialog(this);
+    settings_dialog.setWindowTitle("Export MP4");
+    auto* form = new QFormLayout(&settings_dialog);
+    auto* resolution = new QComboBox(&settings_dialog);
+    resolution->addItem("1280 × 720 (720p HD)", QSize(1280, 720));
+    resolution->addItem("1920 × 1080 (1080p Full HD)", QSize(1920, 1080));
+    resolution->addItem("3840 × 2160 (4K UHD)", QSize(3840, 2160));
+    auto* fps_combo = new QComboBox(&settings_dialog);
+    fps_combo->addItem("24 fps", 24);
+    fps_combo->addItem("30 fps", 30);
+    fps_combo->addItem("60 fps", 60);
+    fps_combo->setCurrentIndex(1);
+    form->addRow("Resolution:", resolution);
+    form->addRow("Frame rate:", fps_combo);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                         &settings_dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &settings_dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &settings_dialog, &QDialog::reject);
+    if (settings_dialog.exec() != QDialog::Accepted) return;
+
+    const QString output_path = QFileDialog::getSaveFileName(
+        this, "Export MP4 video",
+        QString::fromStdString(project_.name()) + ".mp4",
+        "MP4 video (*.mp4)");
+    if (output_path.isEmpty()) return;
+
+    const QSize res = resolution->currentData().toSize();
+    vecut::ExportSettings export_settings;
+    export_settings.output_path = output_path;
+    export_settings.width = res.width();
+    export_settings.height = res.height();
+    export_settings.fps = fps_combo->currentData().toInt();
+
+    auto* exporter = new vecut::VideoExporter(this);
+    QDialog progress_dialog(this);
+    progress_dialog.setWindowTitle("Exporting MP4…");
+    progress_dialog.setModal(true);
+    auto* p_layout = new QVBoxLayout(&progress_dialog);
+    auto* p_label = new QLabel("Rendering timeline with FFmpeg…", &progress_dialog);
+    auto* p_bar = new QProgressBar(&progress_dialog);
+    p_bar->setRange(0, 100);
+    p_bar->setValue(0);
+    auto* cancel_btn = new QPushButton("Cancel", &progress_dialog);
+    p_layout->addWidget(p_label);
+    p_layout->addWidget(p_bar);
+    p_layout->addWidget(cancel_btn);
+
+    connect(exporter, &vecut::VideoExporter::progressChanged, p_bar, &QProgressBar::setValue);
+    connect(cancel_btn, &QPushButton::clicked, exporter, &vecut::VideoExporter::cancel);
+    connect(exporter, &vecut::VideoExporter::finished, &progress_dialog,
+            [&](bool ok, const QString& message) {
+        progress_dialog.accept();
+        exporter->deleteLater();
+        status_label_->setText(message);
+        if (ok) {
+            QMessageBox::information(this, "Export complete",
+                                     QString("Saved MP4 to:\n%1").arg(output_path));
+        } else {
+            QMessageBox::warning(this, "Export failed", message);
+        }
+    });
+
+    QString start_error;
+    if (!exporter->start_export(project_, export_settings, &start_error)) {
+        exporter->deleteLater();
+        QMessageBox::warning(this, "Export failed", start_error);
+        return;
+    }
+    progress_dialog.exec();
 }

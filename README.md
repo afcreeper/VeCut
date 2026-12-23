@@ -94,13 +94,13 @@ VeCut also includes a standalone browser editor in `web/`. It is built with plai
 
 To run it locally, serve the repository's `web/` directory with any static HTTP server (for example, `python -m http.server 8000` from inside that directory), then open `http://localhost:8000`.
 
-The first web release includes:
-- Import local video, audio and image files, with browser-based previews.
-- Video and audio timeline tracks, additional tracks, clip placement and drag-to-reposition.
-- Clip splitting at the playhead, source in/out trimming, clip volume and basic animation settings.
-- Project structure save/load using the `.vecut` JSON format.
+The web editor includes:
+- Import local video, audio and image files, with browser-based previews and live CSS filter preview modes.
+- Video and audio timeline tracks, additional tracks, track mute/visibility toggles, clip placement, snapping, and cross-track drag-to-reposition.
+- Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), clip splitting at the playhead, source in/out trimming, fade in/out, clip volume, and basic animation settings.
+- Project save/load using the `.vecut` JSON format, including importing desktop `VeCutProject` v1 `.vecut` files.
 
-**Web version limitations:** this is an initial browser editor, not yet feature-parity with the Qt application. Media files are not embedded in project files; re-import the original media after opening a project. Browser export/rendering, multi-clip synchronized playback, transitions, undo/redo and persistent cloud storage are not implemented yet. Browser media support depends on the user's browser and codecs.
+**Web version limitations:** Media files are not embedded in project files; re-import the original media after opening a project. Browser-side MP4 export/rendering, multi-clip synchronized video compositing, and persistent cloud storage are not implemented yet. Browser media support depends on the user's browser and codecs.
 
 The repository includes a GitHub Actions workflow for deploying `web/` to GitHub Pages. Before the first deployment, open **Settings → Pages** and set the build/deployment source to **GitHub Actions**. Then push a change under `web/` or manually run **Deploy VeCut Web** from the Actions tab. The published URL will be shown in the deployment job once Pages is enabled.
 
