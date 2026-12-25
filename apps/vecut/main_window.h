@@ -57,6 +57,7 @@ private:
     void split_selected_clip();
     void trim_selected_clip();
     void edit_selected_transition();
+    void edit_selected_keyframes();
     void edit_selected_volume();
     void remove_selected_clip();
     void toggle_timeline_audio();
@@ -77,6 +78,7 @@ private:
     QLabel* preview_label_ = nullptr;
     GpuPreviewWidget* gpu_preview_ = nullptr;
     QComboBox* preview_filter_ = nullptr;
+    QLabel* preview_timecode_ = nullptr;
 
     QImage current_preview_frame_;
     PreviewCompositor preview_compositor_;
@@ -95,6 +97,7 @@ private:
     QPushButton* split_button_ = nullptr;
     QPushButton* trim_button_ = nullptr;
     QPushButton* transition_button_ = nullptr;
+    QPushButton* keyframes_button_ = nullptr;
     QPushButton* volume_button_ = nullptr;
     QPushButton* timeline_audio_button_ = nullptr;
     QPushButton* snap_button_ = nullptr;

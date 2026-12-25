@@ -60,6 +60,8 @@
 #include <QDialogButtonBox>
 #include <QProgressBar>
 #include <QInputDialog>
+#include <QLineEdit>
+#include <QPolygon>
 #include <QCheckBox>
 #include <QResizeEvent>
 #include <QTimer>
@@ -406,7 +408,36 @@ protected:
                     painter.setPen(selected_clip_id_ == QString::fromStdString(clip.id)
                         ? QPen(QColor("#39D353"), 2) : QPen(fill.lighter(135), 1));
                     painter.setBrush(fill);
-                    painter.drawRoundedRect(clip_rect, 5, 5);
+                    painter.drawRoundedRect(clip_rect, 6, 6);
+
+                    // Draw fade-in / fade-out envelope ramps visually on clips
+                    if (clip.incoming_transition.fade_in_ms > 0) {
+                        const int fw = std::min(w, static_cast<int>(
+                            clip.incoming_transition.fade_in_ms * pixels_per_second_ / 1000.0));
+                        if (fw > 4) {
+                            painter.setPen(Qt::NoPen);
+                            painter.setBrush(QColor(0, 0, 0, 90));
+                            painter.drawPolygon(QPolygon({
+                                QPoint(x + 2, y + 13),
+                                QPoint(x + fw, y + 13),
+                                QPoint(x + 2, y + 55)
+                            }));
+                        }
+                    }
+                    if (clip.incoming_transition.fade_out_ms > 0) {
+                        const int fw = std::min(w, static_cast<int>(
+                            clip.incoming_transition.fade_out_ms * pixels_per_second_ / 1000.0));
+                        if (fw > 4) {
+                            painter.setPen(Qt::NoPen);
+                            painter.setBrush(QColor(0, 0, 0, 90));
+                            painter.drawPolygon(QPolygon({
+                                QPoint(x + w - fw, y + 13),
+                                QPoint(x + w - 2, y + 13),
+                                QPoint(x + w - 2, y + 55)
+                            }));
+                        }
+                    }
+
                     painter.setPen(QColor("#ffffff"));
                     painter.setFont(QFont("Sans Serif", 8, QFont::DemiBold));
                     QString label = QString::fromStdString(media->display_name);
@@ -414,8 +445,16 @@ protected:
                     if (!clip.keyframes.empty()) label += " [KF]";
                     const QString text = painter.fontMetrics().elidedText(
                         label, Qt::ElideRight, std::max(8, w - 18));
-                    painter.drawText(clip_rect.adjusted(9, 0, -8, 0),
+                    painter.drawText(QRect(x + 9, y + 15, std::max(8, w - 18), 19),
                                      Qt::AlignVCenter | Qt::AlignLeft, text);
+                    if (w >= 54) {
+                        painter.setPen(QColor(235, 240, 248, 200));
+                        painter.setFont(QFont("Sans Serif", 7));
+                        const QString dur_text = QString("%1s")
+                            .arg(static_cast<double>(clip_duration) / 1000.0, 0, 'f', 1);
+                        painter.drawText(QRect(x + 9, y + 35, std::max(8, w - 18), 16),
+                                         Qt::AlignVCenter | Qt::AlignLeft, dur_text);
+                    }
                     painter.setPen(QPen(QColor("#e6edf7"), 2));
                     painter.drawLine(x + 4, y + 20, x + 4, y + 48);
                     painter.drawLine(x + w - 4, y + 20, x + w - 4, y + 48);
@@ -703,39 +742,62 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     outer->setContentsMargins(12, 10, 12, 10);
     outer->setSpacing(10);
 
-    auto* toolbar = new QHBoxLayout();
+    auto* toolbar_scroll = new QScrollArea(root);
+    toolbar_scroll->setWidgetResizable(true);
+    toolbar_scroll->setFrameShape(QFrame::NoFrame);
+    toolbar_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    toolbar_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    toolbar_scroll->setFixedHeight(56);
+    toolbar_scroll->setStyleSheet("QScrollArea{background:transparent;border:0;}");
+    auto* toolbar_host = new QWidget(toolbar_scroll);
+    auto* toolbar = new QHBoxLayout(toolbar_host);
+    toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSpacing(8);
-    auto* brand = new QLabel("VeCut  <span style='color:#22c55e'>STUDIO</span>", root);
+    auto* home_nav_button = new QPushButton("Home", toolbar_host);
+    home_nav_button->setMinimumHeight(40);
+    home_nav_button->setToolTip("Return to home screen");
+    toolbar->addWidget(home_nav_button);
+    auto* brand = new QLabel("VeCut  <span style='color:#22c55e'>STUDIO</span>", toolbar_host);
     brand->setTextFormat(Qt::RichText);
-    brand->setStyleSheet("font-size:22px;font-weight:800;color:#f4f5fa;");
+    brand->setStyleSheet("font-size:20px;font-weight:800;color:#f4f5fa;padding:0 6px;");
     toolbar->addWidget(brand);
     toolbar->addStretch();
 
-    auto* open_button = new QPushButton("Open project", root);
+    auto* open_button = new QPushButton("Open", toolbar_host);
     open_button->setIcon(vecut_icon(VeCutIcon::Open));
-    auto* save_button = new QPushButton("Save project", root);
+    open_button->setMinimumHeight(40);
+    open_button->setToolTip("Open a .vecut project");
+    auto* save_button = new QPushButton("Save", toolbar_host);
     save_button->setIcon(vecut_icon(VeCutIcon::Save));
-    undo_button_ = new QPushButton("Undo", root);
+    save_button->setMinimumHeight(40);
+    save_button->setToolTip("Save the current .vecut project");
+    undo_button_ = new QPushButton("Undo", toolbar_host);
     undo_button_->setIcon(vecut_icon(VeCutIcon::Undo));
-    redo_button_ = new QPushButton("Redo", root);
+    undo_button_->setMinimumHeight(40);
+    redo_button_ = new QPushButton("Redo", toolbar_host);
     redo_button_->setIcon(vecut_icon(VeCutIcon::Redo));
+    redo_button_->setMinimumHeight(40);
     undo_button_->setEnabled(false);
     redo_button_->setEnabled(false);
-    auto* import_button = new QPushButton("Import media", root);
+    auto* import_button = new QPushButton("Import", toolbar_host);
     import_button->setIcon(vecut_icon(VeCutIcon::Import));
     import_button->setObjectName("primaryButton");
-    import_button->setMinimumHeight(42);
-    export_button_ = new QPushButton("Export MP4", root);
+    import_button->setMinimumHeight(40);
+    export_button_ = new QPushButton("Export MP4", toolbar_host);
     export_button_->setIcon(vecut_icon(VeCutIcon::Export));
-    export_button_->setMinimumHeight(42);
+    export_button_->setMinimumHeight(40);
     toolbar->addWidget(open_button);
     toolbar->addWidget(save_button);
     toolbar->addWidget(undo_button_);
     toolbar->addWidget(redo_button_);
     toolbar->addWidget(import_button);
     toolbar->addWidget(export_button_);
+    toolbar_scroll->setWidget(toolbar_host);
     connect(export_button_, &QPushButton::clicked, this, [this] { export_video(); });
-    outer->addLayout(toolbar);
+    connect(home_nav_button, &QPushButton::clicked, this, [this] {
+        if (app_stack_ && home_page_) app_stack_->setCurrentWidget(home_page_);
+    });
+    outer->addWidget(toolbar_scroll);
 
     workspace_ = new QSplitter(Qt::Horizontal, root);
     workspace_->setChildrenCollapsible(false);
@@ -782,8 +844,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     preview_play_button_->setMinimumHeight(36);
     preview_seek_ = new QSlider(Qt::Horizontal, preview_panel);
     preview_seek_->setRange(0, 0);
+    preview_timecode_ = new QLabel("00:00.0", preview_panel);
+    preview_timecode_->setStyleSheet("color:#c9cfdc;font-size:11px;font-family:monospace;padding:0 4px;");
     preview_controls->addWidget(preview_play_button_);
     preview_controls->addWidget(preview_seek_, 1);
+    preview_controls->addWidget(preview_timecode_);
     preview_filter_ = new QComboBox(preview_panel);
     preview_filter_->addItem("Normal", static_cast<int>(vecut::PreviewFilterMode::Normal));
     preview_filter_->addItem("Monochrome", static_cast<int>(vecut::PreviewFilterMode::Monochrome));
@@ -878,9 +943,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 duration, std::numeric_limits<int>::max())));
         });
         connect(player, &QMediaPlayer::positionChanged, this, [this, player](qint64 position) {
-            if (player == preview_player_ && !preview_seek_->isSliderDown())
-                preview_seek_->setValue(static_cast<int>(position));
-            if (player == preview_player_) render_preview_frame();
+            if (player == preview_player_) {
+                if (!preview_seek_->isSliderDown())
+                    preview_seek_->setValue(static_cast<int>(position));
+                if (preview_timecode_) {
+                    const qint64 secs = std::max<qint64>(0, position) / 1000;
+                    const qint64 tenths = (std::max<qint64>(0, position) % 1000) / 100;
+                    preview_timecode_->setText(QString("%1:%2.%3")
+                        .arg(secs / 60, 2, 10, QLatin1Char('0'))
+                        .arg(secs % 60, 2, 10, QLatin1Char('0'))
+                        .arg(tenths));
+                }
+                render_preview_frame();
+            }
         });
         connect(player, &QMediaPlayer::errorOccurred, this,
                 [this, player](QMediaPlayer::Error, const QString& error) {
@@ -1098,6 +1173,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this] { trim_selected_clip(); });
     connect(transition_button_, &QPushButton::clicked, this,
             [this] { edit_selected_transition(); });
+    connect(keyframes_button_, &QPushButton::clicked, this,
+            [this] { edit_selected_keyframes(); });
     connect(volume_button_, &QPushButton::clicked, this,
             [this] { edit_selected_volume(); });
     connect(timeline_audio_button_, &QPushButton::clicked, this,
@@ -1110,18 +1187,35 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this] { remove_selected_clip(); });
 
     setStyleSheet(
-        "QMainWindow,#root{background:#100e16;}"
-        "QFrame#panel{background:#1b1922;border:1px solid #393742;border-radius:14px;}"
-        "QListWidget{background:#15131b;border:1px solid #393742;border-radius:10px;"
+        "QMainWindow,#root{background:#100e16;color:#f4f5fa;}"
+        "QDialog{background:#17151f;color:#f4f5fa;}"
+        "QFrame#panel{background:#1b1922;border:1px solid #32303c;border-radius:14px;}"
+        "QListWidget{background:#15131b;border:1px solid #32303c;border-radius:10px;"
         "color:#e4e7ef;padding:6px;}"
-        "QListWidget::item{padding:8px;border-radius:5px;}"
+        "QListWidget::item{padding:9px;border-radius:6px;}"
         "QListWidget::item:selected{background:#168a36;color:#ffffff;}"
         "QPushButton{background:#25232d;color:#f4f5fa;border:1px solid #393742;"
-        "border-radius:10px;padding:9px 12px;font-weight:650;}"
-        "QPushButton:hover{background:#30303a;border-color:#39d353;}"
+        "border-radius:9px;padding:7px 11px;font-weight:650;}"
+        "QPushButton:hover{background:#322f3c;border-color:#39d353;}"
         "QPushButton:pressed{background:#168a36;border-color:#39d353;color:#ffffff;}"
-        "QPushButton#primaryButton{background:#39d353;border-color:#39d353;color:#101010;}"
+        "QPushButton:checked{background:#163d25;border-color:#39d353;color:#b8f5c4;}"
+        "QPushButton:disabled{background:#1d1b24;color:#666977;border-color:#2b2934;}"
+        "QPushButton#primaryButton{background:#39d353;border-color:#39d353;color:#0b160d;}"
         "QPushButton#primaryButton:hover{background:#55e66c;border-color:#55e66c;}"
+        "QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit{background:#15131b;color:#f4f5fa;"
+        "border:1px solid #393742;border-radius:7px;padding:5px 8px;}"
+        "QComboBox:hover,QSpinBox:hover,QDoubleSpinBox:hover,QLineEdit:hover{border-color:#39d353;}"
+        "QSlider::groove:horizontal{height:5px;background:#2f2c38;border-radius:3px;}"
+        "QSlider::handle:horizontal{width:14px;height:14px;margin:-5px 0;border-radius:7px;background:#39d353;}"
+        "QSlider::sub-page:horizontal{background:#22c55e;border-radius:3px;}"
+        "QProgressBar{background:#15131b;border:1px solid #393742;border-radius:6px;text-align:center;color:#f4f5fa;}"
+        "QProgressBar::chunk{background:#39d353;border-radius:5px;}"
+        "QScrollBar:horizontal{height:7px;background:#15131b;border-radius:3px;}"
+        "QScrollBar::handle:horizontal{background:#3b3847;border-radius:3px;min-width:24px;}"
+        "QScrollBar::handle:horizontal:hover{background:#39d353;}"
+        "QScrollBar:vertical{width:7px;background:#15131b;border-radius:3px;}"
+        "QScrollBar::handle:vertical{background:#3b3847;border-radius:3px;min-height:24px;}"
+        "QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;}"
     );
     // The mobile-first home screen is the app's landing page. The existing
     // editor remains intact as the second page in the stack.
@@ -2479,10 +2573,15 @@ void MainWindow::open_project() {
     for (const auto& asset : project_.media()) {
         const QString id = QString::fromStdString(asset.id);
         const QFileInfo source_info(QString::fromStdString(asset.uri));
+        const QString missing_prefix = source_info.exists() ? QString() : QStringLiteral("[MISSING] ");
         auto* item = new QListWidgetItem(
-            media_kind_name(asset.kind) + "  ·  " +
+            missing_prefix + media_kind_name(asset.kind) + "  ·  " +
             QString::fromStdString(asset.display_name), media_list_);
         item->setData(Qt::UserRole, id);
+        if (!source_info.exists()) {
+            item->setToolTip(QString("File not found: %1").arg(source_info.filePath()));
+            item->setForeground(QColor("#f19aa7"));
+        }
         if (asset.kind == vecut::MediaKind::Image) {
             const QImage thumbnail = vecut::MediaProbe::image_thumbnail(
                 QString::fromStdString(asset.uri), QSize(112, 64));
